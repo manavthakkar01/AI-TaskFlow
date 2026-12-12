@@ -4,9 +4,23 @@ import pandas as pd
 import os
 from dotenv import load_dotenv
 
-# -------------------------------------------------
+from analytics import (
+    track_app_opened,
+    track_ticket_analyzed,
+    track_bulk_analysis
+)
+
+from taskflow import (
+    analyze_ticket,
+    save_ticket,
+    get_tickets,
+    analyze_csv
+)
+
+
+# ==========================================
 # 1. CONFIGURATION
-# -------------------------------------------------
+# ==========================================
 
 load_dotenv()
 
@@ -16,30 +30,31 @@ st.set_page_config(
     layout="wide"
 )
 
-# Read Gemini API key from Streamlit Secrets
+# Read Gemini key from Streamlit Secrets
 try:
     secret_key = st.secrets.get("GEMINI_API_KEY", "")
 except Exception:
     secret_key = ""
 
-# Use Streamlit Secrets if available
 if secret_key:
     os.environ["GEMINI_API_KEY"] = secret_key
 
-# Check API key availability
-api_ready = bool(os.getenv("GEMINI_API_KEY", "").strip())
-
-# Import project functions after loading the API key
-from taskflow import (
-    analyze_ticket,
-    save_ticket,
-    get_tickets,
-    analyze_csv
+# Check Gemini API availability
+api_ready = bool(
+    os.getenv("GEMINI_API_KEY", "").strip()
 )
 
-# -------------------------------------------------
-# 2. APPLICATION HEADER
-# -------------------------------------------------
+
+# ==========================================
+# 2. POSTHOG ANALYTICS
+# ==========================================
+
+track_app_opened()
+
+
+# ==========================================
+# 3. APPLICATION HEADER
+# ==========================================
 
 st.title("🤖 AI TaskFlow")
 
@@ -48,25 +63,37 @@ st.caption(
     "AI-powered triage, prioritization and reply drafting"
 )
 
-# -------------------------------------------------
-# 3. SIDEBAR SETTINGS
-# -------------------------------------------------
+
+# ==========================================
+# 4. SIDEBAR SETTINGS
+# ==========================================
 
 with st.sidebar:
 
     st.header("Settings")
 
     if api_ready:
-        st.success("Gemini AI is enabled. Tickets are analyzed using the Gemini API.")
+
+        st.success(
+            "Gemini AI is enabled. "
+            "Tickets are analyzed using the Gemini API."
+        )
+
     else:
+
         st.info(
             "Demo mode is active. "
             "Add a Gemini API key for AI-powered analysis."
         )
 
-# -------------------------------------------------
-# 4. APPLICATION TABS
-# -------------------------------------------------
+    st.divider()
+
+    st.caption("Powered by Gemini AI and PostHog Analytics")
+
+
+# ==========================================
+# 5. APPLICATION TABS
+# ==========================================
 
 tab1, tab2, tab3 = st.tabs([
     "Analyze ticket",
@@ -74,9 +101,10 @@ tab1, tab2, tab3 = st.tabs([
     "Ticket history"
 ])
 
-# -------------------------------------------------
-# 5. SINGLE TICKET ANALYSIS
-# -------------------------------------------------
+
+# ==========================================
+# 6. SINGLE TICKET ANALYSIS
+# ==========================================
 
 with tab1:
 
@@ -113,21 +141,25 @@ with tab1:
                 with st.spinner("Analyzing ticket..."):
 
                     result = analyze_ticket(
-                        subject,
-                        message
+                        subject.strip(),
+                        message.strip()
                     )
 
                     ticket_id = save_ticket(
                         customer.strip() or "Guest",
-                        subject,
-                        message,
+                        subject.strip(),
+                        message.strip(),
                         result
                     )
+
+                    # Track only successfully saved tickets
+                    track_ticket_analyzed(result)
 
                 st.success(
                     f"Analysis complete. Ticket #{ticket_id} saved."
                 )
 
+                # Display results
                 c1, c2, c3 = st.columns(3)
 
                 c1.metric(
@@ -145,11 +177,11 @@ with tab1:
                     result["sentiment"]
                 )
 
-                st.markdown("**Issue summary**")
+                st.markdown("### Issue summary")
 
                 st.write(result["summary"])
 
-                st.markdown("**Suggested reply**")
+                st.markdown("### Suggested reply")
 
                 st.info(result["reply"])
 
@@ -157,13 +189,16 @@ with tab1:
                     "AI output should be reviewed by a human before sending."
                 )
 
-            except Exception as e:
+            except Exception as error:
 
-                st.error(f"Ticket analysis failed: {e}")
+                st.error(
+                    f"Ticket analysis failed: {error}"
+                )
 
-# -------------------------------------------------
-# 6. BULK CSV ANALYSIS
-# -------------------------------------------------
+
+# ==========================================
+# 7. BULK CSV ANALYSIS
+# ==========================================
 
 with tab2:
 
@@ -180,6 +215,14 @@ with tab2:
                 "My payment was deducted but "
                 "my order is not confirmed."
             )
+        },
+        {
+            "subject": "Login problem",
+            "message": "I cannot reset my password."
+        },
+        {
+            "subject": "Delivery delay",
+            "message": "My order has not arrived yet."
         }
     ])
 
@@ -201,19 +244,40 @@ with tab2:
 
             df = pd.read_csv(upload)
 
-            if not {"subject", "message"}.issubset(df.columns):
+            required_columns = {"subject", "message"}
+
+            if not required_columns.issubset(df.columns):
 
                 st.error(
                     "CSV must contain subject and message columns."
                 )
 
-            elif st.button("Analyze uploaded tickets"):
+            elif df.empty:
+
+                st.warning("The uploaded CSV is empty.")
+
+            elif df[["subject", "message"]].isna().any().any():
+
+                st.error(
+                    "Please remove rows with empty subject or message."
+                )
+
+            elif st.button(
+                "Analyze uploaded tickets",
+                type="primary"
+            ):
 
                 with st.spinner("Processing tickets..."):
 
                     output = analyze_csv(df)
 
-                st.success("CSV analysis completed!")
+                # Track successful CSV processing
+                track_bulk_analysis(len(output))
+
+                st.success(
+                    f"CSV analysis completed! "
+                    f"{len(output)} tickets processed."
+                )
 
                 st.dataframe(
                     output,
@@ -227,13 +291,16 @@ with tab2:
                     "text/csv"
                 )
 
-        except Exception as e:
+        except Exception as error:
 
-            st.error(f"Could not process CSV: {e}")
+            st.error(
+                f"Could not process CSV: {error}"
+            )
 
-# -------------------------------------------------
-# 7. TICKET HISTORY
-# -------------------------------------------------
+
+# ==========================================
+# 8. TICKET HISTORY
+# ==========================================
 
 with tab3:
 
@@ -292,7 +359,7 @@ with tab3:
             )
 
             st.markdown(
-                f"**Summary:** {row['Summary']}"
+                f"**Issue summary:** {row['Summary']}"
             )
 
             st.markdown("**Suggested reply**")
@@ -301,8 +368,22 @@ with tab3:
 
         else:
 
-            st.write("No tickets saved yet.")
+            st.info("No tickets saved yet.")
 
-    except Exception as e:
+    except Exception as error:
 
-        st.error(f"Could not load ticket history: {e}")
+        st.error(
+            f"Could not load ticket history: {error}"
+        )
+
+
+# ==========================================
+# 9. FOOTER
+# ==========================================
+
+st.divider()
+
+st.caption(
+    "AI TaskFlow | Smart Support Ticket Assistant | "
+    "Built with Python, Streamlit, Gemini API and PostHog"
+)
