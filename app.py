@@ -4,6 +4,17 @@ import pandas as pd
 import os
 from dotenv import load_dotenv
 
+# ==========================================
+# 1. IMPORTS
+# ==========================================
+
+from auth import (
+    create_users_table,
+    register_user,
+    login_user,
+    get_registered_users_count
+)
+
 from analytics import (
     track_app_opened,
     track_ticket_analyzed,
@@ -19,7 +30,7 @@ from taskflow import (
 
 
 # ==========================================
-# 1. CONFIGURATION
+# 2. CONFIGURATION
 # ==========================================
 
 load_dotenv()
@@ -30,7 +41,14 @@ st.set_page_config(
     layout="wide"
 )
 
-# Read Gemini key from Streamlit Secrets
+# Create users table
+create_users_table()
+
+# Initialize session
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+# Gemini API key
 try:
     secret_key = st.secrets.get("GEMINI_API_KEY", "")
 except Exception:
@@ -39,21 +57,175 @@ except Exception:
 if secret_key:
     os.environ["GEMINI_API_KEY"] = secret_key
 
-# Check Gemini API availability
 api_ready = bool(
     os.getenv("GEMINI_API_KEY", "").strip()
 )
 
 
 # ==========================================
-# 2. POSTHOG ANALYTICS
+# 3. LOGIN AND REGISTRATION
+# ==========================================
+
+if st.session_state.user is None:
+
+    st.title("🤖 AI TaskFlow")
+
+    st.caption(
+        "Smart Support Ticket Assistant | "
+        "AI-powered support management"
+    )
+
+    st.divider()
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col2:
+
+        st.subheader("Welcome to AI TaskFlow")
+
+        login_tab, register_tab = st.tabs([
+            "Login",
+            "Register"
+        ])
+
+        # ----------------------------------
+        # LOGIN
+        # ----------------------------------
+
+        with login_tab:
+
+            st.markdown("### Login to your account")
+
+            login_email = st.text_input(
+                "Email address",
+                key="login_email"
+            )
+
+            login_password = st.text_input(
+                "Password",
+                type="password",
+                key="login_password"
+            )
+
+            if st.button(
+                "Login",
+                type="primary",
+                use_container_width=True
+            ):
+
+                if not login_email.strip() or not login_password:
+
+                    st.warning(
+                        "Please enter email and password."
+                    )
+
+                else:
+
+                    # IMPORTANT:
+                    # Your auth.py returns 3 values.
+                    success, user_data, message = login_user(
+                        login_email,
+                        login_password
+                    )
+
+                    if success:
+
+                        st.session_state.user = user_data
+
+                        st.success(message)
+
+                        st.rerun()
+
+                    else:
+
+                        st.error(message)
+
+        # ----------------------------------
+        # REGISTRATION
+        # ----------------------------------
+
+        with register_tab:
+
+            st.markdown("### Create a new account")
+
+            reg_name = st.text_input(
+                "Full name",
+                key="reg_name"
+            )
+
+            reg_email = st.text_input(
+                "Email address",
+                key="reg_email"
+            )
+
+            reg_password = st.text_input(
+                "Create password",
+                type="password",
+                key="reg_password"
+            )
+
+            confirm_password = st.text_input(
+                "Confirm password",
+                type="password",
+                key="confirm_password"
+            )
+
+            if st.button(
+                "Register",
+                type="primary",
+                use_container_width=True
+            ):
+
+                if (
+                    not reg_name.strip()
+                    or not reg_email.strip()
+                    or not reg_password
+                    or not confirm_password
+                ):
+
+                    st.warning(
+                        "Please complete all fields."
+                    )
+
+                elif reg_password != confirm_password:
+
+                    st.error(
+                        "Passwords do not match."
+                    )
+
+                else:
+
+                    success, message = register_user(
+                        reg_name,
+                        reg_email,
+                        reg_password
+                    )
+
+                    if success:
+
+                        st.success(message)
+
+                        st.info(
+                            "Please open the Login tab to access your account."
+                        )
+
+                    else:
+
+                        st.error(message)
+
+    # Stop application until login
+    st.stop()
+
+
+# ==========================================
+# 4. POSTHOG ANALYTICS
 # ==========================================
 
 track_app_opened()
 
 
 # ==========================================
-# 3. APPLICATION HEADER
+# 5. APPLICATION HEADER
 # ==========================================
 
 st.title("🤖 AI TaskFlow")
@@ -65,10 +237,31 @@ st.caption(
 
 
 # ==========================================
-# 4. SIDEBAR SETTINGS
+# 6. SIDEBAR
 # ==========================================
 
 with st.sidebar:
+
+    st.header("Account")
+
+    st.success(
+        f"Welcome, {st.session_state.user['name']}!"
+    )
+
+    st.caption(
+        st.session_state.user["email"]
+    )
+
+    if st.button(
+        "Logout",
+        use_container_width=True
+    ):
+
+        st.session_state.user = None
+
+        st.rerun()
+
+    st.divider()
 
     st.header("Settings")
 
@@ -88,11 +281,19 @@ with st.sidebar:
 
     st.divider()
 
-    st.caption("Powered by Gemini AI and PostHog Analytics")
+    # Registered users count
+    st.metric(
+        "Total Registered Users",
+        get_registered_users_count()
+    )
+
+    st.caption(
+        "Powered by Gemini AI and PostHog Analytics"
+    )
 
 
 # ==========================================
-# 5. APPLICATION TABS
+# 7. APPLICATION TABS
 # ==========================================
 
 tab1, tab2, tab3 = st.tabs([
@@ -103,7 +304,7 @@ tab1, tab2, tab3 = st.tabs([
 
 
 # ==========================================
-# 6. SINGLE TICKET ANALYSIS
+# 8. SINGLE TICKET ANALYSIS
 # ==========================================
 
 with tab1:
@@ -112,6 +313,7 @@ with tab1:
 
     customer = st.text_input(
         "Customer name",
+        value=st.session_state.user["name"],
         placeholder="e.g. Alex"
     )
 
@@ -126,7 +328,10 @@ with tab1:
         placeholder="Describe the customer's issue..."
     )
 
-    if st.button("Analyze ticket", type="primary"):
+    if st.button(
+        "Analyze ticket",
+        type="primary"
+    ):
 
         if not subject.strip() or not message.strip():
 
@@ -152,14 +357,13 @@ with tab1:
                         result
                     )
 
-                    # Track only successfully saved tickets
+                    # Track successful ticket analysis
                     track_ticket_analyzed(result)
 
                 st.success(
                     f"Analysis complete. Ticket #{ticket_id} saved."
                 )
 
-                # Display results
                 c1, c2, c3 = st.columns(3)
 
                 c1.metric(
@@ -197,7 +401,7 @@ with tab1:
 
 
 # ==========================================
-# 7. BULK CSV ANALYSIS
+# 9. BULK CSV ANALYSIS
 # ==========================================
 
 with tab2:
@@ -244,7 +448,10 @@ with tab2:
 
             df = pd.read_csv(upload)
 
-            required_columns = {"subject", "message"}
+            required_columns = {
+                "subject",
+                "message"
+            }
 
             if not required_columns.issubset(df.columns):
 
@@ -254,12 +461,23 @@ with tab2:
 
             elif df.empty:
 
-                st.warning("The uploaded CSV is empty.")
+                st.warning(
+                    "The uploaded CSV is empty."
+                )
 
             elif df[["subject", "message"]].isna().any().any():
 
                 st.error(
                     "Please remove rows with empty subject or message."
+                )
+
+            elif (
+                df["subject"].astype(str).str.strip().eq("").any()
+                or df["message"].astype(str).str.strip().eq("").any()
+            ):
+
+                st.error(
+                    "Subject and message cannot be empty."
                 )
 
             elif st.button(
@@ -271,7 +489,7 @@ with tab2:
 
                     output = analyze_csv(df)
 
-                # Track successful CSV processing
+                # Track bulk analysis
                 track_bulk_analysis(len(output))
 
                 st.success(
@@ -299,7 +517,7 @@ with tab2:
 
 
 # ==========================================
-# 8. TICKET HISTORY
+# 10. TICKET HISTORY
 # ==========================================
 
 with tab3:
@@ -368,7 +586,9 @@ with tab3:
 
         else:
 
-            st.info("No tickets saved yet.")
+            st.info(
+                "No tickets saved yet."
+            )
 
     except Exception as error:
 
@@ -378,7 +598,7 @@ with tab3:
 
 
 # ==========================================
-# 9. FOOTER
+# 11. FOOTER
 # ==========================================
 
 st.divider()

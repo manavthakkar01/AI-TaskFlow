@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 tickets.db
 .streamlit/secrets.toml
+users.db
